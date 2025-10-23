@@ -1,0 +1,582 @@
+import React, { useState, useMemo } from 'react';
+import { Truck, Ship, Scale, MapPin, CheckCircle, ListChecks, ChevronRight, Container, User, ArrowDown, Users, Factory, Globe, Box, ListTodo, ClipboardList, Clock } from 'lucide-react';
+
+// --- 1. CONSTANTS AND UTILITIES ---
+
+// Shipment Stage definitions
+const STATUS = {
+  LOADING_INDIA: 'LOADING_INDIA', // India Team handles this
+  TRANSIT_OCEAN: 'TRANSIT_OCEAN', // Indonesia Team monitors
+  CUSTOMS_JAKARTA: 'CUSTOMS_JAKARTA', // Indonesia Team handles this
+  DISTRIBUTION_ISLANDS: 'DISTRIBUTION_ISLANDS', // Indonesia Team handles this
+  DELIVERED: 'DELIVERED',
+};
+
+const ROLES = {
+  ADMIN: 'Admin',
+  STAFF: 'Staff',
+};
+
+// Employee Data (Realistic Indian and Indonesian Names)
+const EMPLOYEES = [
+  // India Team (Loading/Sourcing)
+  { id: 'I001', name: 'Ravi Sharma', team: 'India', icon: Factory },
+  { id: 'I002', name: 'Priya Singh', team: 'India', icon: Factory },
+  // Indonesia Team (Logistics/Distribution)
+  { id: 'J001', name: 'Ayu Lestari', team: 'Indonesia', icon: Globe },
+  { id: 'J002', name: 'Budi Santoso', team: 'Indonesia', icon: Globe },
+];
+
+// Map status to visual styles and icons
+const StatusMap = {
+  [STATUS.LOADING_INDIA]: {
+    label: 'Loading (IN)',
+    icon: Truck,
+    color: 'bg-indigo-100 text-indigo-700 border-indigo-500',
+    assignedTeam: 'India',
+  },
+  [STATUS.TRANSIT_OCEAN]: {
+    label: 'Transit',
+    icon: Ship,
+    color: 'bg-blue-100 text-blue-700 border-blue-500',
+    assignedTeam: 'Indonesia', // Indonesia team monitors/takes over here
+  },
+  [STATUS.CUSTOMS_JAKARTA]: {
+    label: 'Customs (JKT)',
+    icon: Scale,
+    color: 'bg-yellow-100 text-yellow-700 border-yellow-500',
+    assignedTeam: 'Indonesia',
+  },
+  [STATUS.DISTRIBUTION_ISLANDS]: {
+    label: 'Distribution',
+    icon: MapPin,
+    color: 'bg-teal-100 text-teal-700 border-teal-500',
+    assignedTeam: 'Indonesia',
+  },
+  [STATUS.DELIVERED]: {
+    label: 'Delivered',
+    icon: CheckCircle,
+    color: 'bg-green-100 text-green-700 border-green-500',
+    assignedTeam: null,
+  },
+};
+
+// Initial Shipment Data
+const initialShipments = [
+  { id: 101, name: 'Moringa Powder Shipment', status: STATUS.DELIVERED, container: 'CTNR-IN045', destination: 'Bali', quantity: '20,000 kg', productType: 'Powder', assignedToId: 'J001' },
+  { id: 102, name: 'Moringa Leaf Bulk', status: STATUS.CUSTOMS_JAKARTA, container: 'CTNR-IN046', destination: 'Jakarta Hub', quantity: '40,000 kg', productType: 'Dried Leaf', assignedToId: 'J002' },
+  { id: 103, name: 'Processed Seed Oil', status: STATUS.TRANSIT_OCEAN, container: 'CTNR-IN047', destination: 'Surabaya', quantity: '5,000 Liters', productType: 'Seed Oil', assignedToId: 'J001' },
+  { id: 104, name: 'New Order: Bulk Leaf', status: STATUS.LOADING_INDIA, container: 'CTNR-IN048', destination: 'Lombok', quantity: '10,000 kg', productType: 'Dried Leaf', assignedToId: 'I001' },
+  { id: 105, name: 'Urgent Bali Resupply', status: STATUS.DISTRIBUTION_ISLANDS, container: 'BOX-J0012', destination: 'Bali', quantity: '1,000 kg', productType: 'Powder', assignedToId: 'J002' },
+];
+
+// Initial Task Data
+const initialTasks = [
+  { taskId: 201, shipmentId: 104, statusKey: STATUS.LOADING_INDIA, description: 'Verify container sealing certification.', isCompleted: false, assignedToId: 'I001' },
+  { taskId: 202, shipmentId: 104, statusKey: STATUS.LOADING_INDIA, description: 'Final count of Moringa leaf bales.', isCompleted: true, assignedToId: 'I001' },
+  { taskId: 203, shipmentId: 102, statusKey: STATUS.CUSTOMS_JAKARTA, description: 'Pay import duties and clearance fees.', isCompleted: false, assignedToId: 'J002' },
+  { taskId: 204, shipmentId: 103, statusKey: STATUS.TRANSIT_OCEAN, description: 'Track vessel GPS every 24 hours.', isCompleted: false, assignedToId: 'J001' },
+  { taskId: 205, shipmentId: 105, statusKey: STATUS.DISTRIBUTION_ISLANDS, description: 'Schedule delivery truck to Bali warehouse.', isCompleted: false, assignedToId: 'J002' },
+  { taskId: 206, shipmentId: null, statusKey: STATUS.LOADING_INDIA, description: 'Prepare next week’s sourcing list.', isCompleted: false, assignedToId: 'I002' },
+  { taskId: 207, shipmentId: 102, statusKey: STATUS.CUSTOMS_JAKARTA, description: 'Arrange inland transport from port to hub.', isCompleted: true, assignedToId: 'J002' },
+];
+
+// --- 2. COMPONENTS ---
+
+/**
+ * Renders a compact, horizontal summary of the entire logistics flow.
+ * Crucial for mobile view to show the status counts at a glance.
+ */
+const WorkflowSummaryBar = ({ groupedShipments, currentRole, currentStaffId }) => {
+    // Determine which shipments are visible to the current user (Staff only sees their own active/all delivered)
+    const getVisibleCount = (statusKey) => {
+        const shipmentsInStage = groupedShipments[statusKey] || [];
+        
+        if (currentRole === ROLES.ADMIN) {
+            return shipmentsInStage.length;
+        }
+
+        // Staff view logic
+        if (statusKey === STATUS.DELIVERED) {
+            return shipmentsInStage.length; // Staff sees all delivered
+        }
+
+        // Staff sees only active shipments assigned to them
+        return shipmentsInStage.filter(s => s.assignedToId === currentStaffId).length;
+    };
+
+    return (
+        <div className="p-3 bg-white rounded-xl shadow-lg border mb-8 overflow-x-auto whitespace-nowrap scrollbar-hide">
+            <p className="text-xs font-semibold text-gray-500 mb-2">Logistics Workflow Snapshot:</p>
+            <div className="flex justify-between items-center space-x-2 sm:space-x-4">
+                {Object.keys(STATUS).map((statusKey, index) => {
+                    const statusInfo = StatusMap[statusKey];
+                    const count = getVisibleCount(statusKey);
+                    const isLast = index === Object.keys(STATUS).length - 1;
+
+                    return (
+                        <React.Fragment key={statusKey}>
+                            <div className="flex flex-col items-center flex-shrink-0 min-w-[50px]">
+                                <div className={flex items-center justify-center h-8 w-8 rounded-full ${statusInfo.color} shadow-md}>
+                                    <statusInfo.icon className="h-4 w-4" />
+                                </div>
+                                <span className="text-sm font-bold mt-1 text-gray-800">{count}</span>
+                                <span className="text-xs text-gray-500 hidden sm:block">{statusInfo.label}</span>
+                            </div>
+                            {/* Arrow between stages (hidden for the last stage) */}
+                            {!isLast && (
+                                <ChevronRight className="h-4 w-4 text-gray-400 flex-shrink-0" />
+                            )}
+                        </React.Fragment>
+                    );
+                })}
+            </div>
+        </div>
+    );
+};
+
+/**
+ * Component for an individual Task Card, displayed alongside Shipments.
+ */
+const TaskCard = ({ task, onToggleCompletion, currentRole, currentStaffId, shipments }) => {
+  const { taskId, shipmentId, description, isCompleted, assignedToId } = task;
+  const isAdmin = currentRole === ROLES.ADMIN;
+  const isAssignedToMe = currentStaffId && assignedToId === currentStaffId;
+
+  const assignedStaff = EMPLOYEES.find(e => e.id === assignedToId);
+  const associatedShipment = shipments.find(s => s.id === shipmentId);
+
+  // Determine visibility for Staff view (only sees tasks assigned to them, or all completed tasks)
+  if (currentRole === ROLES.STAFF && !isAssignedToMe && !isCompleted) {
+    return null;
+  }
+  
+  // Determine if the task should be disabled (completed, or not assigned to staff in staff view)
+  const isDisabled = isCompleted || (currentRole === ROLES.STAFF && !isAssignedToMe);
+
+  return (
+    <div className={`
+      p-3 mt-2 rounded-lg shadow-sm border
+      transition-all duration-200
+      ${isCompleted ? 'bg-gray-100 border-gray-300 opacity-70' : 'bg-white border-blue-200 hover:shadow-md'}
+    `}>
+      <div className="flex items-start space-x-3">
+        {/* Checkbox / Completion Toggle */}
+        <input
+          type="checkbox"
+          checked={isCompleted}
+          onChange={() => onToggleCompletion(taskId)}
+          disabled={isDisabled && !isAdmin} // Admin can toggle completed tasks if needed
+          className={`mt-1 h-4 w-4 rounded transition duration-150 ${
+            isCompleted ? 'text-green-500 border-green-500' : 'text-blue-500 border-blue-300 focus:ring-blue-500'
+          }`}
+        />
+        
+        {/* Task Details */}
+        <div className="flex-1 min-w-0">
+          <p className={text-sm font-medium ${isCompleted ? 'line-through text-gray-500' : 'text-gray-800'}}>
+            {description}
+          </p>
+          <div className="flex flex-wrap gap-x-2 text-xs mt-1 text-gray-500">
+            {associatedShipment && (
+              <span className="font-semibold text-indigo-500">
+                Shipment: #{associatedShipment.id}
+              </span>
+            )}
+            <span className={flex items-center space-x-1 ${isAssignedToMe ? 'text-indigo-600 font-bold' : 'text-gray-500'}}>
+              <User className="h-3 w-3" />
+              <span>{assignedStaff?.name || 'Unassigned'}</span>
+            </span>
+            {isCompleted && (
+                 <span className='flex items-center space-x-1 text-green-600 font-semibold'>
+                    <CheckCircle className="h-3 w-3" />
+                    <span>Done</span>
+                </span>
+            )}
+            {!isCompleted && !isAssignedToMe && currentRole === ROLES.STAFF && (
+                 <span className='text-red-500 font-medium'>
+                    (Not assigned to you)
+                </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Component for an individual Shipment Card
+const ShipmentCard = ({ shipment, onUpdateStatus, onAssignStaff, currentRole, currentStaffId }) => {
+  const { id, name, status, container, destination, quantity, productType, assignedToId } = shipment;
+  const currentStatus = StatusMap[status];
+
+  const assignedStaff = EMPLOYEES.find(e => e.id === assignedToId);
+
+  // Define the linear flow of the shipment process
+  const getNextStatus = (current) => {
+    const order = Object.keys(STATUS);
+    const currentIndex = order.indexOf(current);
+    return order[currentIndex + 1] || STATUS.DELIVERED;
+  };
+
+  const nextStatusKey = getNextStatus(status);
+  const isDelivered = status === STATUS.DELIVERED;
+  const nextStatus = isDelivered ? StatusMap[STATUS.DELIVERED] : StatusMap[nextStatusKey];
+
+  // Logic for UI visibility based on role/assignment
+  const isAdmin = currentRole === ROLES.ADMIN;
+  const isAssignedToMe = currentStaffId && assignedToId === currentStaffId;
+
+  // Determine which staff members can be assigned to the current stage
+  const currentTeamRequirement = currentStatus.assignedTeam;
+  const assignableStaff = EMPLOYEES.filter(e => e.team === currentTeamRequirement || isAdmin);
+
+  
+  return (
+    <div className={`
+      flex flex-col p-4 mb-2 rounded-xl shadow-md transition-all duration-300
+      bg-white border-l-4
+      ${isDelivered ? 'opacity-80 shadow-sm' : 'hover:shadow-lg'}
+      ${currentStatus.color.match(/border-\w+-\d+/g)[0]}
+    `}>
+
+      {/* Row 1: Title and Status Badge */}
+      <div className="flex justify-between items-start mb-2">
+        <h4 className={text-base font-bold ${isDelivered ? 'text-gray-500' : 'text-gray-800'}}>
+          {name} (ID: {id})
+        </h4>
+      </div>
+
+      {/* Row 2: Inventory and Logistics Info */}
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 border-t border-gray-100 pt-2">
+        <div className="flex items-center space-x-1 font-medium">
+            <Container className="h-3 w-3 text-indigo-400" />
+            <span className='text-gray-800'>{container}</span>
+        </div>
+        <div className="flex items-center space-x-1">
+            <MapPin className="h-3 w-3 text-teal-400" />
+            <span>To: {destination}</span>
+        </div>
+        <div className="flex items-center space-x-1">
+            <ArrowDown className="h-3 w-3 text-gray-400" />
+            <span>{quantity}</span>
+        </div>
+        <div className="flex items-center space-x-1">
+            <Box className="h-3 w-3 text-gray-400" /> 
+            <span>{productType}</span>
+        </div>
+      </div>
+
+      {/* Row 3: Assignment and Control */}
+      <div className="flex flex-col justify-between items-start mt-3 pt-2 border-t border-gray-100">
+        
+        {/* Assignment Info / Dropdown */}
+        <div className="flex items-center space-x-2 w-full mb-2">
+          <User className="h-4 w-4 text-gray-500" />
+          {isAdmin ? (
+            // Admin View: Assignment Dropdown
+            <select
+              value={assignedToId}
+              onChange={(e) => onAssignStaff(id, e.target.value)}
+              className="p-1 border rounded-lg text-xs bg-gray-50 hover:bg-white transition w-full"
+              title={Assigned to ${assignedStaff?.name || 'Unassigned'}}
+            >
+              <option value="">Unassigned</option>
+              {assignableStaff.map(e => (
+                <option key={e.id} value={e.id}>
+                  {e.name} ({e.team})
+                </option>
+              ))}
+            </select>
+          ) : (
+            // Staff View: Read-only Assignment
+            <span className={text-xs font-medium ${assignedToId ? 'text-gray-800' : 'text-red-500'}}>
+              Assigned to: *{assignedStaff?.name || 'Unassigned'}*
+            </span>
+          )}
+        </div>
+
+        {/* Next Stage Button */}
+        <button
+          onClick={() => onUpdateStatus(id, nextStatusKey)}
+          disabled={isDelivered || (currentRole === ROLES.STAFF && !isAssignedToMe)}
+          className={`
+            flex items-center justify-center space-x-1 px-3 py-1 text-xs font-medium w-full
+            rounded-lg transition duration-150 ease-in-out shadow-sm
+            ${isDelivered || (currentRole === ROLES.STAFF && !isAssignedToMe)
+                ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                : 'bg-teal-600 text-white hover:bg-teal-700'
+            }
+          `}
+          title={
+            isDelivered 
+              ? 'Shipment completed' 
+              : currentRole === ROLES.STAFF && !isAssignedToMe
+                ? 'Only assigned staff can advance the stage.'
+                : Click to transition to: ${nextStatus.label}
+          }
+        >
+          {isDelivered ? (
+            'COMPLETED'
+          ) : (
+            <>
+              <span>Advance to: {nextStatus.label}</span>
+              <ChevronRight className="h-3 w-3 ml-1" />
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+
+// Main Application Component
+const App = () => {
+  const [shipments, setShipments] = useState(initialShipments);
+  const [tasks, setTasks] = useState(initialTasks);
+  const [currentRole, setCurrentRole] = useState(ROLES.ADMIN);
+  const [currentStaffId, setCurrentStaffId] = useState('I001'); // Default staff member for Staff View
+
+  // --- Shipment Handlers ---
+  const handleUpdateStatus = (id, newStatus) => {
+    setShipments(prevShipments =>
+      prevShipments.map(shipment =>
+        shipment.id === id ? { ...shipment, status: newStatus } : shipment
+      )
+    );
+  };
+
+  const handleAssignStaff = (id, staffId) => {
+    setShipments(prevShipments =>
+      prevShipments.map(shipment =>
+        shipment.id === id ? { ...shipment, assignedToId: staffId } : shipment
+      )
+    );
+  };
+
+  // --- Task Handlers ---
+  const handleToggleTaskCompletion = (taskId) => {
+    setTasks(prevTasks =>
+      prevTasks.map(task =>
+        task.taskId === taskId ? { ...task, isCompleted: !task.isCompleted } : task
+      )
+    );
+  };
+
+  // Group shipments by status for the columnar view
+  const groupedShipments = useMemo(() => {
+    return shipments.reduce((acc, shipment) => {
+        acc[shipment.status] = acc[shipment.status] || [];
+        acc[shipment.status].push(shipment);
+        return acc;
+    }, {});
+  }, [shipments]);
+
+  // Group tasks by status for the columnar view
+  const groupedTasks = useMemo(() => {
+    return tasks.reduce((acc, task) => {
+        acc[task.statusKey] = acc[task.statusKey] || [];
+        acc[task.statusKey].push(task);
+        return acc;
+    }, {});
+  }, [tasks]);
+
+
+  // Calculate summary counts
+  const totalShipments = shipments.length;
+  const deliveredCount = shipments.filter(s => s.status === STATUS.DELIVERED).length;
+  const inProgressCount = totalShipments - deliveredCount;
+
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 sm:p-8 font-sans">
+      <div className="max-w-7xl mx-auto">
+
+        {/* Header */}
+        <header className="mb-8 p-6 bg-white rounded-2xl shadow-xl border-t-4 border-teal-600">
+          <div className="flex items-center space-x-3">
+            <ListChecks className="w-8 h-8 text-teal-600" />
+            <h1 className="text-3xl font-extrabold text-gray-900 tracking-tight">
+              Moringa Export Operations Dashboard
+            </h1>
+          </div>
+          <p className="mt-2 text-gray-600">
+            Unified view of inventory, shipment stage, and staff assignment.
+          </p>
+        </header>
+
+        {/* --- VIEW CONTROL & SUMMARY --- */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 mb-4">
+            {/* Summary Block */}
+            <div className="lg:col-span-2 grid grid-cols-2 gap-4">
+                <div className="p-4 bg-teal-50 rounded-xl border border-teal-300 shadow-md flex flex-col items-center">
+                    <span className="text-4xl font-extrabold text-teal-600">{inProgressCount}</span>
+                    <span className="text-sm font-medium text-gray-600">Active Shipments</span>
+                </div>
+                <div className="p-4 bg-green-50 rounded-xl border border-green-300 shadow-md flex flex-col items-center">
+                    <span className="text-4xl font-extrabold text-green-600">{deliveredCount}</span>
+                    <span className="text-sm font-medium text-gray-600">Delivered Shipments</span>
+                </div>
+            </div>
+
+            {/* Role Switcher */}
+            <div className="lg:col-span-2 p-4 bg-white rounded-xl shadow-md border">
+                <p className="text-sm font-semibold mb-2 text-gray-700">Current View/User Role</p>
+                <div className="flex space-x-4">
+                    <button
+                        onClick={() => setCurrentRole(ROLES.ADMIN)}
+                        className={`px-4 py-2 rounded-full font-bold transition ${
+                            currentRole === ROLES.ADMIN ? 'bg-indigo-600 text-white shadow-lg' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                        }`}
+                    >
+                        <Users className="inline-block h-4 w-4 mr-2" />
+                        Admin View
+                    </button>
+                    <button
+                        onClick={() => setCurrentRole(ROLES.STAFF)}
+                        className={`px-4 py-2 rounded-full font-bold transition ${
+                            currentRole === ROLES.STAFF ? 'bg-indigo-600 text-white shadow-lg' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                        }`}
+                    >
+                        <User className="inline-block h-4 w-4 mr-2" />
+                        Staff View
+                    </button>
+                </div>
+                {/* Staff Selection for Staff View */}
+                {currentRole === ROLES.STAFF && (
+                    <div className='mt-3'>
+                        <label className='text-xs text-gray-500 block mb-1'>Viewing as:</label>
+                        <select
+                            value={currentStaffId}
+                            onChange={(e) => setCurrentStaffId(e.target.value)}
+                            className="p-2 border rounded-lg text-sm bg-white w-full max-w-xs"
+                        >
+                            {EMPLOYEES.map(e => (
+                                <option key={e.id} value={e.id}>
+                                    {e.name} ({e.team} Team)
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+            </div>
+        </div>
+        {/* --- END VIEW CONTROL & SUMMARY --- */}
+        
+        {/* --- WORKFLOW SUMMARY BAR (Mobile Priority) --- */}
+        <WorkflowSummaryBar 
+            groupedShipments={groupedShipments} 
+            currentRole={currentRole} 
+            currentStaffId={currentStaffId} 
+        />
+
+        {/* --- LOGISTICS FLOW: KANBAN STYLE --- */}
+        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+          {Object.keys(STATUS).map(statusKey => {
+            const statusInfo = StatusMap[statusKey];
+            const shipmentsInStage = groupedShipments[statusKey] || [];
+            const tasksInStage = groupedTasks[statusKey] || [];
+            
+            // Filter shipments and tasks based on currentRole and currentStaffId for correct count and display
+            const visibleShipments = shipmentsInStage.filter(shipment => {
+                const isDelivered = shipment.status === STATUS.DELIVERED;
+                
+                if (currentRole === ROLES.ADMIN) {
+                    return true;
+                }
+                
+                const isAssignedToMe = currentStaffId && shipment.assignedToId === currentStaffId;
+                return isAssignedToMe || isDelivered;
+            });
+
+            // Filter tasks for visibility
+            const visibleTasks = tasksInStage.filter(task => {
+                if (currentRole === ROLES.ADMIN) {
+                    return true;
+                }
+                
+                const isAssignedToMe = currentStaffId && task.assignedToId === currentStaffId;
+                return isAssignedToMe || task.isCompleted; // Staff sees their active tasks + all completed tasks
+            });
+
+            const pendingTasksCount = visibleTasks.filter(t => !t.isCompleted).length;
+
+            return (
+              <div 
+                key={statusKey} 
+                className={flex flex-col space-y-3 p-4 rounded-xl shadow-lg bg-white/70 backdrop-blur-sm ${statusKey === STATUS.DELIVERED ? 'lg:col-span-1' : ''}}
+                style={{ minHeight: '300px' }}
+              >
+                  {/* Stage Header/Column Title */}
+                  <div className={`
+                      flex flex-col items-center p-3 rounded-lg shadow-md border-b-4
+                      ${statusInfo.color.replace(/border-\w+-\d+/g, 'border-current')}
+                      ${statusInfo.color.match(/border-\w+-\d+/g)[0].replace('border', 'text')}
+                      bg-white
+                  `}>
+                      <div className={flex items-center space-x-2 text-sm font-bold p-1 rounded-full ${statusInfo.color}}>
+                          <statusInfo.icon className="h-4 w-4" />
+                          <span>{statusInfo.label}</span>
+                      </div>
+                      <span className="text-2xl font-extrabold mt-1 text-gray-800">{visibleShipments.length}</span>
+                      <span className="text-xs text-gray-500">Active Shipments</span>
+                      {pendingTasksCount > 0 && (
+                          <span className='flex items-center text-xs font-semibold text-red-500 mt-1'>
+                             <Clock className='h-3 w-3 mr-1'/> {pendingTasksCount} Pending Tasks
+                          </span>
+                      )}
+                  </div>
+
+                  {/* Shipment Cards for this stage - Scrollable Container */}
+                  <div className="flex flex-col space-y-3 overflow-y-auto pr-1 flex-grow">
+                    <h3 className="text-sm font-semibold text-gray-700 mt-2 mb-1">Shipment Tracking ({visibleShipments.length})</h3>
+                      {visibleShipments.map(shipment => (
+                          <ShipmentCard
+                              key={shipment.id}
+                              shipment={shipment}
+                              onUpdateStatus={handleUpdateStatus}
+                              onAssignStaff={handleAssignStaff}
+                              currentRole={currentRole}
+                              currentStaffId={currentStaffId}
+                          />
+                      ))}
+                      {visibleShipments.length === 0 && (
+                          <div className="text-center p-4 text-gray-400 text-sm italic border-dashed border-2 rounded-lg">
+                            No shipments in this stage.
+                          </div>
+                      )}
+
+                      {/* Tasks for this stage - Clearly Separated */}
+                      <h3 className="text-sm font-semibold text-gray-700 mt-4 mb-1 border-t pt-3 flex items-center space-x-1">
+                        <ListTodo className='h-4 w-4 text-blue-500'/>
+                        <span>Stage Tasks ({visibleTasks.length})</span>
+                      </h3>
+                      {visibleTasks.map(task => (
+                          <TaskCard
+                              key={task.taskId}
+                              task={task}
+                              onToggleCompletion={handleToggleTaskCompletion}
+                              currentRole={currentRole}
+                              currentStaffId={currentStaffId}
+                              shipments={shipments} // Pass shipments for lookup
+                          />
+                      ))}
+                      {visibleTasks.length === 0 && (
+                          <div className="text-center p-4 text-gray-400 text-xs italic">
+                            No tasks for this stage/user.
+                          </div>
+                      )}
+                  </div>
+              </div>
+            );
+          })}
+        </section>
+        {/* --- END LOGISTICS FLOW --- */}
+
+      </div>
+    </div>
+  );
+};
+
+export default App;
